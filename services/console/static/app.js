@@ -638,7 +638,87 @@ function initDebugButtons() {
       await refreshAll();
     });
   }
+
+  // Hook up Dedicated View Studio Controls
+  const btnMicStudio = document.getElementById("btnToggleMicStudio");
+  const statusStudio = document.getElementById("voiceStatusTextStudio");
+  const waveStudio = document.getElementById("voiceWaveContainerStudio");
+
+  if (btnMicStudio && SpeechRec) {
+    btnMicStudio.addEventListener("click", () => {
+      if (!speechRecognition) return;
+      if (isListening) {
+        speechRecognition.stop();
+        btnMicStudio.classList.remove("listening");
+      } else {
+        try {
+          speechRecognition.start();
+          btnMicStudio.classList.add("listening");
+        } catch (e) {
+          console.warn("[VoiceAssistant] Studio mic error:", e);
+        }
+      }
+    });
+  }
+
+  document.querySelectorAll(".voice-cmd-studio").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const cmd = chip.getAttribute("data-cmd");
+      const userTextStudio = document.getElementById("userTranscriptTextStudio");
+      const asstTextStudio = document.getElementById("assistantResponseTextStudio");
+      if (userTextStudio) userTextStudio.innerText = `"${cmd}"`;
+      if (asstTextStudio) asstTextStudio.innerText = "Processing command...";
+      executeVoiceCommand(cmd);
+    });
+  });
+
+  const selLangStudio = document.getElementById("ivrLanguageSelectStudio");
+  const scriptTextStudio = document.getElementById("ivrSpokenScriptTextStudio");
+  const engTextStudio = document.getElementById("ivrEnglishScriptTextStudio");
+  const btnStartCallStudio = document.getElementById("btnStartPatientCallStudio");
+  const btnStopCallStudio = document.getElementById("btnStopPatientCallStudio");
+  const callStatusStudio = document.getElementById("ivrCallStatusStudio");
+
+  if (selLangStudio) {
+    selLangStudio.addEventListener("change", async () => {
+      const data = await loadIvrScript(selLangStudio.value);
+      if (scriptTextStudio) scriptTextStudio.innerText = `"${data.spokenText}"`;
+      if (engTextStudio) engTextStudio.innerText = data.englishTranslation;
+    });
+  }
+
+  if (btnStartCallStudio) {
+    btnStartCallStudio.addEventListener("click", async () => {
+      const lang = selLangStudio ? selLangStudio.value : "te";
+      const data = await loadIvrScript(lang);
+      if (callStatusStudio) {
+        callStatusStudio.innerText = "CALL IN PROGRESS (TRANSMITTING)...";
+        callStatusStudio.style.borderColor = "#10b981";
+        callStatusStudio.style.color = "#34d399";
+      }
+
+      speakText(data.spokenText, data.langCode || "te-IN", () => {
+        if (callStatusStudio) {
+          callStatusStudio.innerText = "CALL COMPLETED / VERIFIED";
+          callStatusStudio.style.borderColor = "rgba(16, 185, 129, 0.4)";
+          callStatusStudio.style.color = "#34d399";
+        }
+      });
+    });
+  }
+
+  if (btnStopCallStudio) {
+    btnStopCallStudio.addEventListener("click", () => {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      if (callStatusStudio) {
+        callStatusStudio.innerText = "CALL TERMINATED";
+        callStatusStudio.style.borderColor = "#ef4444";
+        callStatusStudio.style.color = "#f87171";
+      }
+    });
+  }
 }
+
 
 // 12. Refresh All Panels
 async function refreshAll() {
@@ -778,6 +858,7 @@ function initLensSwitcher() {
   const btnClinician = document.getElementById("btnLensClinician");
   const btnStory = document.getElementById("btnLensStory");
   const btnScientist = document.getElementById("btnLensScientist");
+  const btnVoice = document.getElementById("btnLensVoice");
 
   const viewLanding = document.getElementById("viewLanding");
   const viewIndividual = document.getElementById("viewIndividual");
@@ -785,9 +866,10 @@ function initLensSwitcher() {
   const viewClinician = document.getElementById("viewClinician");
   const viewStory = document.getElementById("viewStory");
   const viewScientist = document.getElementById("viewScientist");
+  const viewVoice = document.getElementById("viewVoice");
 
-  const buttons = [btnPortal, btnIndividual, btnBulk, btnClinician, btnStory, btnScientist];
-  const views = [viewLanding, viewIndividual, viewBulk, viewClinician, viewStory, viewScientist];
+  const buttons = [btnPortal, btnIndividual, btnBulk, btnClinician, btnStory, btnScientist, btnVoice];
+  const views = [viewLanding, viewIndividual, viewBulk, viewClinician, viewStory, viewScientist, viewVoice];
 
   function setLens(lens) {
     buttons.forEach(b => { if (b) b.classList.remove("active"); });
@@ -809,6 +891,9 @@ function initLensSwitcher() {
     } else if (lens === "scientist") {
       if (btnScientist) btnScientist.classList.add("active");
       if (viewScientist) viewScientist.classList.remove("hidden");
+    } else if (lens === "voice") {
+      if (btnVoice) btnVoice.classList.add("active");
+      if (viewVoice) viewVoice.classList.remove("hidden");
     } else {
       if (btnClinician) btnClinician.classList.add("active");
       if (viewClinician) viewClinician.classList.remove("hidden");
@@ -828,6 +913,7 @@ function initLensSwitcher() {
   if (btnClinician) btnClinician.addEventListener("click", () => setLens("clinician"));
   if (btnStory) btnStory.addEventListener("click", () => setLens("story"));
   if (btnScientist) btnScientist.addEventListener("click", () => setLens("scientist"));
+  if (btnVoice) btnVoice.addEventListener("click", () => setLens("voice"));
 
   // Persistent Back to Home / Front Page buttons on all inner views
   document.querySelectorAll(".btn-back-home").forEach(btn => {
@@ -858,6 +944,8 @@ function initLensSwitcher() {
   const cardBulk = document.getElementById("portalCardBulk");
   const cardClinician = document.getElementById("portalCardClinician");
   const cardScientist = document.getElementById("portalCardScientist");
+  const cardVoice = document.getElementById("portalCardVoice");
+  if (cardVoice) cardVoice.addEventListener("click", () => setLens("voice"));
 
   if (cardIndividual) cardIndividual.addEventListener("click", () => setLens("individual"));
   if (cardBulk) cardBulk.addEventListener("click", () => setLens("bulk"));
@@ -874,7 +962,7 @@ function initLensSwitcher() {
 
   // Hash route initialization
   const initialHash = window.location.hash.replace("#", "").toLowerCase();
-  if (["portal", "individual", "bulk", "clinician", "story", "scientist"].includes(initialHash)) {
+  if (["portal", "individual", "bulk", "clinician", "story", "scientist", "voice"].includes(initialHash)) {
     setLens(initialHash);
   }
 }

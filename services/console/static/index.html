@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CareLoop | Autonomous Clinical Safety Control Plane & Well-Architected Engine</title>
-  <link rel="stylesheet" href="style.css?v=2.5">
+  <link rel="stylesheet" href="style.css?v=3.5">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -26,7 +26,7 @@
         <button id="btnOpenWARModal" class="btn btn-outline" style="border-color:#a855f7; color:#c084fc;">
           🏛️ Microsoft WAR Review
         </button>
-        <button id="btnOpenVoiceModal" class="btn btn-outline" style="border-color:#10b981; color:#34d399; font-weight:600;">
+        <button id="btnOpenVoiceModal" class="btn btn-primary glow-button" style="background: linear-gradient(135deg, #059669, #10b981); border-color:#34d399; color:#ffffff; font-weight:700; box-shadow:0 0 16px rgba(16,185,129,0.5);">
           🎙️ Voice Assistant
         </button>
         <button id="btnOpenLLMModal"  class="btn btn-outline" style="border-color:#38bdf8; color:#38bdf8;">
@@ -68,6 +68,9 @@
         </button>
         <button class="lens-btn" id="btnLensStory" data-lens="story">
           🧒 Layman & Story
+        </button>
+        <button class="lens-btn" id="btnLensVoice" data-lens="voice" style="border: 1px solid rgba(16, 185, 129, 0.5); color: #34d399; font-weight: 700;">
+          🎙️ Voice Assistant &amp; IVR
         </button>
         <button class="lens-btn" id="btnLensScientist" data-lens="scientist">
           🔬 Scientist & WAR Review
@@ -147,6 +150,16 @@
           </div>
 
           <!-- Card 4 -->
+          <div class="portal-card" id="portalCardVoice">
+            <div class="portal-card-icon">🎙️</div>
+            <div class="portal-card-title">Voice Assistant &amp; Multilingual IVR</div>
+            <div class="portal-card-desc">
+              Hands-free voice command center for clinicians and automated native-language phone calls (Telugu, Hindi, Spanish, English) for elderly post-discharge patients.
+            </div>
+            <div class="portal-card-action">
+              <span>Open Voice Assistant</span> ➔
+            </div>
+          </div>
           <div class="portal-card" id="portalCardScientist">
             <div class="portal-card-icon">🔬</div>
             <div class="portal-card-title">Microsoft WAR &amp; Architecture</div>
@@ -767,6 +780,149 @@
       </main>
     </div>
 
+    
+    <!-- =========================================================================
+         VIEW 6: 🎙️ DEDICATED VOICE ASSISTANT & MULTILINGUAL IVR STUDIO
+         ========================================================================= -->
+    <div id="viewVoice" class="perspective-view hidden">
+      <div class="view-header-bar">
+        <button class="btn btn-outline btn-back-home">← Back to Home / Front Page</button>
+        <div class="view-title-group">
+          <h2>🎙️ Hands-Free Voice Assistant &amp; Multilingual IVR Studio</h2>
+          <span class="subtext">Clinician voice command execution, real-time speech synthesis, and patient native-language phone simulations</span>
+        </div>
+      </div>
+
+      <div class="individual-studio-grid">
+        <!-- Left: Clinician Hands-Free Command Center -->
+        <div class="studio-card form-card">
+          <div class="card-header">
+            <div class="card-title">🩺 Clinician Voice Command Center</div>
+            <span class="badge badge-emerald">Speech-to-Text Active</span>
+          </div>
+          
+          <div class="voice-control-center" style="padding: 16px 8px;">
+            <button id="btnToggleMicStudio" class="mic-circle-btn" style="width:100px; height:100px; font-size:36px;" title="Click to speak">
+              <span>🎙️</span>
+            </button>
+            <div id="voiceStatusTextStudio" class="voice-status-text" style="font-size:14px; margin-top:16px;">
+              Click microphone to speak commands (e.g. "Approve proposal", "Debrief alert")
+            </div>
+
+            <div class="voice-wave-container" id="voiceWaveContainerStudio" style="height:32px; margin: 12px 0;">
+              <div class="voice-wave-bar"></div>
+              <div class="voice-wave-bar"></div>
+              <div class="voice-wave-bar"></div>
+              <div class="voice-wave-bar"></div>
+              <div class="voice-wave-bar"></div>
+              <div class="voice-wave-bar"></div>
+              <div class="voice-wave-bar"></div>
+            </div>
+
+            <div class="voice-feedbacks">
+              <div class="transcript-bubble user">
+                <strong>You Said:</strong> <span id="userTranscriptTextStudio">"Click mic or select a quick voice command below..."</span>
+              </div>
+              <div class="transcript-bubble assistant">
+                <strong>CareLoop AI Voice Response:</strong> <span id="assistantResponseTextStudio">"Ready for clinical commands. Speak hands-free or click the shortcuts below."</span>
+              </div>
+            </div>
+
+            <div style="margin-top: 20px; width:100%;">
+              <div style="font-size:11px; text-transform:uppercase; color:var(--text-muted); font-weight:700; margin-bottom:8px; text-align:left;">
+                ⚡ 1-Click Simulated Voice Commands (Works even in noisy rooms):
+              </div>
+              <div class="voice-chips-grid" style="justify-content: flex-start;">
+                <button class="voice-command-chip voice-cmd-studio" data-cmd="Approve proposal">
+                  <span>✔</span> "Approve Telugu Outreach"
+                </button>
+                <button class="voice-command-chip voice-cmd-studio" data-cmd="Debrief clinical alert">
+                  <span>📢</span> "Debrief Clinical Alert"
+                </button>
+                <button class="voice-command-chip voice-cmd-studio" data-cmd="Run demo scenario">
+                  <span>▶</span> "Run Demo Scenario"
+                </button>
+                <button class="voice-command-chip voice-cmd-studio" data-cmd="Check audit chain">
+                  <span>🔗</span> "Verify SHA-256 Ledger"
+                </button>
+                <button class="voice-command-chip voice-cmd-studio" data-cmd="Close safety loop">
+                  <span>⏱️</span> "Resolve Safety Loop"
+                </button>
+                <button class="voice-command-chip voice-cmd-studio" data-cmd="Quarantine billing agent">
+                  <span>⚡</span> "Quarantine Billing Agent"
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Multilingual Patient IVR Phone Simulator -->
+        <div class="studio-card results-card">
+          <div class="card-header">
+            <div class="card-title">📞 Multilingual Patient Phone Call Simulator (IVR)</div>
+            <span class="badge badge-cyan">Telugu • Hindi • Spanish • English</span>
+          </div>
+
+          <div style="padding: 16px 20px;">
+            <p style="font-size: 13px; color: #94a3b8; line-height: 1.5; margin-bottom: 16px;">
+              Over 40% of discharged elderly patients cannot read SMS text messages on small smartphone screens. CareLoop automatically synthesizes an emergency audio voice call in the patient's native tongue.
+            </p>
+
+            <div class="phone-simulator-card">
+              <div class="phone-header-row">
+                <div class="phone-caller-info">
+                  <div class="phone-avatar">📞</div>
+                  <div>
+                    <div style="font-weight: 700; color: #fff; font-size: 14px;">CareLoop Outbound Voice Relay</div>
+                    <div style="font-size: 12px; color: #94a3b8;">Recipient: <strong style="color:#38bdf8;">Ramesh Kumar</strong> (+91-9876543210)</div>
+                  </div>
+                </div>
+                <span class="phone-status-badge" id="ivrCallStatusStudio">READY TO DIAL</span>
+              </div>
+
+              <div style="display:flex; align-items:center; gap:12px; margin-top:4px;">
+                <label style="font-size:12px; color:#cbd5e1; font-weight:600;">Dialing Language:</label>
+                <select id="ivrLanguageSelectStudio" class="form-select" style="max-width: 220px; padding: 6px 12px;">
+                  <option value="te" selected>Telugu (తెలుగు - te-IN)</option>
+                  <option value="hi">Hindi (हिन्दी - hi-IN)</option>
+                  <option value="es">Spanish (Español - es-ES)</option>
+                  <option value="en">English (en-US)</option>
+                </select>
+              </div>
+
+              <div class="phone-script-box">
+                <div style="font-size: 11px; text-transform: uppercase; color: #34d399; font-weight: 700; margin-bottom: 4px;">
+                  🗣️ Spoken Voice Call Script (Native Audio):
+                </div>
+                <p id="ivrSpokenScriptTextStudio" style="color: #f1f5f9; font-size: 13.5px; line-height: 1.6;">
+                  "నమస్కారం రమేష్ కుమార్ గారు. మీ డిశ్చార్జ్ తర్వాత వచ్చిన రక్త పరీక్షలో పొటాషియం స్థాయి ఎక్కువగా (6.4 mEq/L) ఉన్నట్లు డాక్టర్ గుర్తించారు. దయచేసి తదుపరి డాక్టర్ సంప్రదింపుల వరకు మీ స్పైరోనోలాక్టోన్ మాత్రను వేసుకోవద్దు..."
+                </p>
+              </div>
+
+              <div class="evidence-box" style="margin: 0;">
+                <div style="font-size: 11px; text-transform: uppercase; color: #38bdf8; font-weight: 700; margin-bottom: 4px;">
+                  📋 English Back-Translation:
+                </div>
+                <div id="ivrEnglishScriptTextStudio" style="font-size: 12.5px; color: #cbd5e1; line-height: 1.5;">
+                  "Hello Ramesh Kumar. Your doctor noted that your post-discharge blood test shows high potassium (6.4 mEq/L). Please do NOT take your Spironolactone tablet until further consultation. An urgent cardiology follow-up is booked for tomorrow at 10:30 AM."
+                </div>
+              </div>
+
+              <div class="phone-actions-row" style="margin-top: 6px;">
+                <button id="btnStartPatientCallStudio" class="btn btn-primary" style="flex:1; background:linear-gradient(135deg, #10b981, #059669); font-weight:700;">
+                  ▶ Simulate Patient Phone Call (Play Audio)
+                </button>
+                <button id="btnStopPatientCallStudio" class="btn btn-outline" style="border-color:#ef4444; color:#f87171;">
+                  ⏹️ End Call
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+
     <!-- =========================================================================
          VIEW 5: 🔬 SCIENTIST & ARCHITECT VIEW (WAR Review & Maturity Center)
          ========================================================================= -->
@@ -1246,7 +1402,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=2.6"></script>
+  
 
   <!-- =========================================================================
        FLOATING VOICE ASSISTANT ACTION WIDGET
@@ -1407,5 +1563,6 @@
     </div>
   </div>
 
+<script src="app.js?v=3.5"></script>
 </body>
 </html>
