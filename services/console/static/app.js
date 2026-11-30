@@ -638,87 +638,7 @@ function initDebugButtons() {
       await refreshAll();
     });
   }
-
-  // Hook up Dedicated View Studio Controls
-  const btnMicStudio = document.getElementById("btnToggleMicStudio");
-  const statusStudio = document.getElementById("voiceStatusTextStudio");
-  const waveStudio = document.getElementById("voiceWaveContainerStudio");
-
-  if (btnMicStudio && SpeechRec) {
-    btnMicStudio.addEventListener("click", () => {
-      if (!speechRecognition) return;
-      if (isListening) {
-        speechRecognition.stop();
-        btnMicStudio.classList.remove("listening");
-      } else {
-        try {
-          speechRecognition.start();
-          btnMicStudio.classList.add("listening");
-        } catch (e) {
-          console.warn("[VoiceAssistant] Studio mic error:", e);
-        }
-      }
-    });
-  }
-
-  document.querySelectorAll(".voice-cmd-studio").forEach(chip => {
-    chip.addEventListener("click", () => {
-      const cmd = chip.getAttribute("data-cmd");
-      const userTextStudio = document.getElementById("userTranscriptTextStudio");
-      const asstTextStudio = document.getElementById("assistantResponseTextStudio");
-      if (userTextStudio) userTextStudio.innerText = `"${cmd}"`;
-      if (asstTextStudio) asstTextStudio.innerText = "Processing command...";
-      executeVoiceCommand(cmd);
-    });
-  });
-
-  const selLangStudio = document.getElementById("ivrLanguageSelectStudio");
-  const scriptTextStudio = document.getElementById("ivrSpokenScriptTextStudio");
-  const engTextStudio = document.getElementById("ivrEnglishScriptTextStudio");
-  const btnStartCallStudio = document.getElementById("btnStartPatientCallStudio");
-  const btnStopCallStudio = document.getElementById("btnStopPatientCallStudio");
-  const callStatusStudio = document.getElementById("ivrCallStatusStudio");
-
-  if (selLangStudio) {
-    selLangStudio.addEventListener("change", async () => {
-      const data = await loadIvrScript(selLangStudio.value);
-      if (scriptTextStudio) scriptTextStudio.innerText = `"${data.spokenText}"`;
-      if (engTextStudio) engTextStudio.innerText = data.englishTranslation;
-    });
-  }
-
-  if (btnStartCallStudio) {
-    btnStartCallStudio.addEventListener("click", async () => {
-      const lang = selLangStudio ? selLangStudio.value : "te";
-      const data = await loadIvrScript(lang);
-      if (callStatusStudio) {
-        callStatusStudio.innerText = "CALL IN PROGRESS (TRANSMITTING)...";
-        callStatusStudio.style.borderColor = "#10b981";
-        callStatusStudio.style.color = "#34d399";
-      }
-
-      speakText(data.spokenText, data.langCode || "te-IN", () => {
-        if (callStatusStudio) {
-          callStatusStudio.innerText = "CALL COMPLETED / VERIFIED";
-          callStatusStudio.style.borderColor = "rgba(16, 185, 129, 0.4)";
-          callStatusStudio.style.color = "#34d399";
-        }
-      });
-    });
-  }
-
-  if (btnStopCallStudio) {
-    btnStopCallStudio.addEventListener("click", () => {
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
-      if (callStatusStudio) {
-        callStatusStudio.innerText = "CALL TERMINATED";
-        callStatusStudio.style.borderColor = "#ef4444";
-        callStatusStudio.style.color = "#f87171";
-      }
-    });
-  }
 }
-
 
 // 12. Refresh All Panels
 async function refreshAll() {
@@ -1882,3 +1802,465 @@ window.resolveLoop = async function(loopId) {
   }
   await refreshAll();
 };
+
+
+// ===========================================================================
+// CARELOOP VOICE ASSISTANT, FLOATING SPEECH HUD & MULTILINGUAL IVR MODULE
+// ===========================================================================
+
+let speechRecognition = null;
+let isListening = false;
+let isSpeaking = false;
+let shouldKeepListening = false;
+
+// 1. Text-To-Speech (Speech Synthesis)
+function speakText(text, lang = "en-US", onEnd = null) {
+  if (!("speechSynthesis" in window)) {
+    console.warn("[VoiceAssistant] Speech synthesis not supported in this browser.");
+    if (onEnd) onEnd();
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = 0.95;
+  utterance.pitch = 1.0;
+  utterance.lang = lang;
+
+  const voices = window.speechSynthesis.getVoices();
+  const matchedVoice = voices.find(v => v.lang.toLowerCase() === lang.toLowerCase() || v.lang.startsWith(lang.split("-")[0]));
+  if (matchedVoice) utterance.voice = matchedVoice;
+
+  isSpeaking = true;
+  updateVoiceUIState("speaking");
+
+  utterance.onend = () => {
+    isSpeaking = false;
+    updateVoiceUIState(isListening ? "listening" : "idle");
+    if (onEnd) onEnd();
+  };
+
+  utterance.onerror = (e) => {
+    console.warn("[VoiceAssistant] Speech synthesis error:", e);
+    isSpeaking = false;
+    updateVoiceUIState(isListening ? "listening" : "idle");
+    if (onEnd) onEnd();
+  };
+
+  window.speechSynthesis.speak(utterance);
+}
+
+// 2. Central UI Visual State Synchronizer
+function updateVoiceUIState(state) {
+  const hud = document.getElementById("floatingSpeechHUD");
+  const hudStatus = document.getElementById("hudStatusBadge");
+  const hudDot = document.getElementById("hudPulseDot");
+  const hudEq = document.getElementById("hudEqBars");
+  const floatBtn = document.getElementById("btnFloatingVoice");
+  const floatText = document.getElementById("floatingMicText");
+  const floatRing = document.getElementById("voicePulseRing");
+
+  const modalMic = document.getElementById("btnToggleMic");
+  const modalStatus = document.getElementById("voiceStatusText");
+  const modalWave = document.getElementById("voiceWaveContainer");
+
+  const studioMic = document.getElementById("btnToggleMicStudio");
+  const studioStatus = document.getElementById("voiceStatusTextStudio");
+  const studioWave = document.getElementById("voiceWaveContainerStudio");
+
+  if (state === "listening") {
+    if (hud) hud.classList.remove("hidden");
+    if (hudStatus) { hudStatus.innerText = "🔴 LISTENING (SPEAK NOW)"; hudStatus.className = "hud-status-badge listening"; }
+    if (hudDot) hudDot.className = "hud-pulse-dot listening";
+    if (hudEq) hudEq.className = "hud-equalizer-bars active";
+    if (floatBtn) floatBtn.classList.add("listening");
+    if (floatText) floatText.innerText = "🔴 Listening...";
+    if (floatRing) floatRing.classList.add("listening");
+
+    if (modalMic) modalMic.classList.add("listening");
+    if (modalStatus) { modalStatus.innerText = "Listening... Speak your clinical command now"; modalStatus.className = "voice-status-text listening"; }
+    if (modalWave) modalWave.className = "voice-wave-container listening";
+
+    if (studioMic) studioMic.classList.add("listening");
+    if (studioStatus) studioStatus.innerText = "🔴 Listening... Speak into your microphone";
+    if (studioWave) studioWave.className = "voice-wave-container listening";
+  } else if (state === "speaking") {
+    if (hud) hud.classList.remove("hidden");
+    if (hudStatus) { hudStatus.innerText = "🔊 CARELOOP SPEAKING..."; hudStatus.className = "hud-status-badge speaking"; }
+    if (hudDot) hudDot.className = "hud-pulse-dot";
+    if (hudEq) hudEq.className = "hud-equalizer-bars active";
+    if (floatBtn) floatBtn.classList.remove("listening");
+    if (floatText) floatText.innerText = "🔊 Speaking...";
+    if (floatRing) floatRing.classList.remove("listening");
+
+    if (modalMic) modalMic.classList.remove("listening");
+    if (modalStatus) { modalStatus.innerText = "🔊 Speaking audio response..."; modalStatus.className = "voice-status-text speaking"; }
+    if (modalWave) modalWave.className = "voice-wave-container speaking";
+
+    if (studioMic) studioMic.classList.remove("listening");
+    if (studioStatus) studioStatus.innerText = "🔊 Speaking audio response...";
+    if (studioWave) studioWave.className = "voice-wave-container speaking";
+  } else if (state === "processing") {
+    if (hud) hud.classList.remove("hidden");
+    if (hudStatus) { hudStatus.innerText = "⚡ EXECUTING COMMAND..."; hudStatus.className = "hud-status-badge"; }
+    if (hudEq) hudEq.className = "hud-equalizer-bars";
+    if (floatText) floatText.innerText = "⚡ Processing...";
+  } else {
+    // IDLE
+    if (hudStatus) { hudStatus.innerText = "STANDBY / READY"; hudStatus.className = "hud-status-badge"; }
+    if (hudDot) hudDot.className = "hud-pulse-dot";
+    if (hudEq) hudEq.className = "hud-equalizer-bars";
+    if (floatBtn) floatBtn.classList.remove("listening");
+    if (floatText) floatText.innerText = "Voice Assistant";
+    if (floatRing) floatRing.classList.remove("listening");
+
+    if (modalMic) modalMic.classList.remove("listening");
+    if (modalStatus) { modalStatus.innerText = "Click microphone or choose a quick voice command"; modalStatus.className = "voice-status-text"; }
+    if (modalWave) modalWave.className = "voice-wave-container";
+
+    if (studioMic) studioMic.classList.remove("listening");
+    if (studioStatus) studioStatus.innerText = "Click microphone to speak commands (e.g. 'Approve proposal')";
+    if (studioWave) studioWave.className = "voice-wave-container";
+  }
+}
+
+// 3. Central Natural Voice Command Execution
+async function executeVoiceCommand(cmdText) {
+  if (!cmdText || !cmdText.trim()) return;
+
+  const hud = document.getElementById("floatingSpeechHUD");
+  const hudLive = document.getElementById("hudLiveText");
+  const hudAiRow = document.getElementById("hudAiRow");
+  const hudAi = document.getElementById("hudAiText");
+
+  const userModal = document.getElementById("userTranscriptText");
+  const asstModal = document.getElementById("assistantResponseText");
+  const userStudio = document.getElementById("userTranscriptTextStudio");
+  const asstStudio = document.getElementById("assistantResponseTextStudio");
+
+  if (hud) hud.classList.remove("hidden");
+  if (hudLive) hudLive.innerHTML = `"${cmdText}"`;
+  if (hudAiRow) hudAiRow.style.display = "none";
+  if (userModal) userModal.innerText = `"${cmdText}"`;
+  if (userStudio) userStudio.innerText = `"${cmdText}"`;
+
+  updateVoiceUIState("processing");
+
+  let res = await fetchJSON("/api/voice/command", {
+    method: "POST",
+    body: JSON.stringify({ command: cmdText, clinicianId: "DR-JENKINS-88" })
+  });
+
+  if (!res) {
+    const cmd = cmdText.toLowerCase();
+    if (cmd.includes("approve")) {
+      res = { spokenResponse: "Action ACT-OUTREACH-001 approved. Multilingual Telugu outreach dispatched. Safety loop closed." };
+      if (mockState.proposals.length > 0) mockState.proposals[0].status = "APPROVED";
+      if (mockState.loops.length > 0) mockState.loops[0].status = "CLOSED";
+    } else if (cmd.includes("debrief")) {
+      res = { spokenResponse: "Clinical debrief: 1 critical hyperkalemia loop active for patient Ramesh Kumar. Potassium is 6.4 mEq/L. Contraindicated Spironolactone identified. Commercial billing paused. Awaiting Telugu outreach sign-off." };
+    } else if (cmd.includes("demo")) {
+      res = { spokenResponse: "Executing critical hyperkalemia scenario. Lab ingested. Billing paused. Awaiting doctor approval." };
+    } else {
+      res = { spokenResponse: `Command processed: "${cmdText}". Safety control plane updated.` };
+    }
+  }
+
+  const reply = res.spokenResponse || "Command executed successfully.";
+  if (hudAiRow) hudAiRow.style.display = "flex";
+  if (hudAi) hudAi.innerText = reply;
+  if (asstModal) asstModal.innerText = `"${reply}"`;
+  if (asstStudio) asstStudio.innerText = `"${reply}"`;
+
+  speakText(reply, "en-US");
+  await refreshAll();
+}
+
+// 4. Toggle Voice Listening
+window.toggleVoiceListening = function() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    alert("Web Speech API is not supported in this browser. Please use Google Chrome, Microsoft Edge, or Safari, or click the quick command chips!");
+    return;
+  }
+
+  const hud = document.getElementById("floatingSpeechHUD");
+
+  if (isListening) {
+    shouldKeepListening = false;
+    if (speechRecognition) speechRecognition.stop();
+  } else {
+    shouldKeepListening = true;
+    if (hud) hud.classList.remove("hidden");
+    startSpeechEngine();
+  }
+};
+
+function startSpeechEngine() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) return;
+
+  if (speechRecognition) {
+    try { speechRecognition.abort(); } catch (_) {}
+  }
+
+  speechRecognition = new SpeechRec();
+  speechRecognition.continuous = true;
+  speechRecognition.interimResults = true;
+  speechRecognition.lang = "en-US";
+
+  const hudLive = document.getElementById("hudLiveText");
+  const userModal = document.getElementById("userTranscriptText");
+  const userStudio = document.getElementById("userTranscriptTextStudio");
+
+  speechRecognition.onstart = () => {
+    isListening = true;
+    updateVoiceUIState("listening");
+    if (hudLive) hudLive.innerHTML = '<span class="interim-text">Listening... speak into your microphone</span>';
+  };
+
+  speechRecognition.onresult = (event) => {
+    let interim = "";
+    let final = "";
+
+    for (let i = event.resultIndex; i < event.results.length; ++i) {
+      if (event.results[i].isFinal) {
+        final += event.results[i][0].transcript;
+      } else {
+        interim += event.results[i][0].transcript;
+      }
+    }
+
+    const liveDisplay = final ? `<strong>${final}</strong> <span class="interim-text">${interim}</span>` : `<span class="interim-text">"${interim}"</span>`;
+    if (hudLive) hudLive.innerHTML = liveDisplay;
+    if (userModal) userModal.innerHTML = liveDisplay;
+    if (userStudio) userStudio.innerHTML = liveDisplay;
+
+    if (final && final.trim().length > 2) {
+      console.log("[VoiceAssistant] Final Speech Recognized:", final);
+      executeVoiceCommand(final.trim());
+      final = "";
+    }
+  };
+
+  speechRecognition.onerror = (event) => {
+    console.warn("[VoiceAssistant] Speech error:", event.error);
+    if (event.error !== "no-speech") {
+      isListening = false;
+      updateVoiceUIState("idle");
+      if (hudLive) hudLive.innerText = `Microphone issue (${event.error}). Click a quick command chip below.`;
+    }
+  };
+
+  speechRecognition.onend = () => {
+    if (shouldKeepListening && !isSpeaking) {
+      try { speechRecognition.start(); } catch (_) {}
+    } else {
+      isListening = false;
+      updateVoiceUIState(isSpeaking ? "speaking" : "idle");
+    }
+  };
+
+  try {
+    speechRecognition.start();
+  } catch (err) {
+    console.warn("[VoiceAssistant] Start exception:", err);
+  }
+}
+
+// 5. Global Play Audio Helpers
+window.playOutreachAudio = function(language, actionId) {
+  const proposal = (mockState.proposals || []).find(p => p.actionId === actionId);
+  const payload = proposal ? (proposal.payload || {}) : {};
+  const text = payload.draftMessage || "నమస్కారం రమేష్ కుమార్ గారు. మీ రక్త పరీక్షలో పొటాషియం స్థాయి ఎక్కువగా ఉన్నట్లు డాక్టర్ గుర్తించారు. దయచేసి మీ స్పైరోనోలాక్టోన్ మాత్రను ఆపండి.";
+  
+  let langCode = "te-IN";
+  const langLower = (language || "").toLowerCase();
+  if (langLower.includes("hi") || langLower.includes("hindi")) langCode = "hi-IN";
+  else if (langLower.includes("es") || langLower.includes("spanish")) langCode = "es-ES";
+  else if (langLower.includes("en") || langLower.includes("english")) langCode = "en-US";
+
+  speakText(text, langCode);
+};
+
+window.playEnglishAudio = function(actionId) {
+  const proposal = (mockState.proposals || []).find(p => p.actionId === actionId);
+  const payload = proposal ? (proposal.payload || {}) : {};
+  const text = payload.certifiedBackTranslation || payload.backTranslation || "Hello Ramesh Kumar. Your doctor noted your blood test shows high potassium. Please hold your Spironolactone tablet until further consultation.";
+  speakText(text, "en-US");
+};
+
+// 6. Master Init Function
+function initVoiceAssistant() {
+  const modal = document.getElementById("modalVoiceAssistant");
+  const btnOpen = document.getElementById("btnOpenVoiceModal");
+  const btnFloating = document.getElementById("btnFloatingVoice");
+  const btnClose = document.getElementById("btnCloseVoiceModal");
+  const btnDismiss = document.getElementById("btnDismissVoiceModal");
+
+  const hud = document.getElementById("floatingSpeechHUD");
+  const btnCloseHUD = document.getElementById("btnCloseSpeechHUD");
+
+  // Floating button clicks -> Toggles mic and opens live Speech HUD!
+  if (btnFloating) {
+    btnFloating.addEventListener("click", (e) => {
+      e.preventDefault();
+      toggleVoiceListening();
+    });
+  }
+
+  // Close HUD
+  if (btnCloseHUD) {
+    btnCloseHUD.addEventListener("click", () => {
+      if (hud) hud.classList.add("hidden");
+      if (isListening && speechRecognition) {
+        shouldKeepListening = false;
+        speechRecognition.stop();
+      }
+    });
+  }
+
+  // Topbar button opens full modal
+  if (btnOpen) {
+    btnOpen.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (modal) modal.style.display = "flex";
+    });
+  }
+
+  const closeModal = () => {
+    if (modal) modal.style.display = "none";
+  };
+  if (btnClose) btnClose.addEventListener("click", closeModal);
+  if (btnDismiss) btnDismiss.addEventListener("click", closeModal);
+  if (modal) modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+
+  // Modal Tab Switching
+  const tabClinician = document.getElementById("tabVoiceClinician");
+  const tabPatient = document.getElementById("tabVoicePatient");
+  const secClinician = document.getElementById("voiceSectionClinician");
+  const secPatient = document.getElementById("voiceSectionPatient");
+
+  if (tabClinician && tabPatient) {
+    tabClinician.addEventListener("click", () => {
+      tabClinician.classList.add("active");
+      tabPatient.classList.remove("active");
+      secClinician.classList.remove("hidden");
+      secPatient.classList.add("hidden");
+    });
+
+    tabPatient.addEventListener("click", () => {
+      tabPatient.classList.add("active");
+      tabClinician.classList.remove("active");
+      secPatient.classList.remove("hidden");
+      secClinician.classList.add("hidden");
+    });
+  }
+
+  // Modal Mic Button
+  const btnMicModal = document.getElementById("btnToggleMic");
+  if (btnMicModal) {
+    btnMicModal.addEventListener("click", () => {
+      toggleVoiceListening();
+    });
+  }
+
+  // Studio Mic Button
+  const btnMicStudio = document.getElementById("btnToggleMicStudio");
+  if (btnMicStudio) {
+    btnMicStudio.addEventListener("click", () => {
+      toggleVoiceListening();
+    });
+  }
+
+  // All Quick Command Chips (Modal & Studio)
+  document.querySelectorAll(".voice-command-chip, .voice-cmd-studio").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const cmd = chip.getAttribute("data-cmd");
+      executeVoiceCommand(cmd);
+    });
+  });
+
+  // IVR Phone Call Simulators
+  const setupIVRSimulator = (selId, scriptId, engId, startBtnId, stopBtnId, statusId) => {
+    const sel = document.getElementById(selId);
+    const script = document.getElementById(scriptId);
+    const eng = document.getElementById(engId);
+    const btnStart = document.getElementById(startBtnId);
+    const btnStop = document.getElementById(stopBtnId);
+    const status = document.getElementById(statusId);
+
+    const loadScript = async (lang) => {
+      let data = await fetchJSON(`/api/voice/patient-script/${lang}?patient_name=Ramesh%20Kumar`);
+      if (!data) {
+        if (lang === "te") {
+          data = {
+            spokenText: "నమస్కారం రమేష్ కుమార్ గారు. మీ డిశ్చార్జ్ తర్వాత వచ్చిన రక్త పరీక్షలో పొటాషియం స్థాయి ఎక్కువగా (6.4 mEq/L) ఉన్నట్లు డాక్టర్ గుర్తించారు. దయచేసి తదుపరి డాక్టర్ సంప్రదింపుల వరకు మీ స్పైరోనోలాక్టోన్ మాత్రను వేసుకోవద్దు. రేపు ఉదయం 10:30 గంటలకు అత్యవసర అపాయింట్‌మెంట్ బుక్ చేయబడింది.",
+            englishTranslation: "Hello Ramesh Kumar. Your doctor noted that your post-discharge blood test shows high potassium (6.4 mEq/L). Please do NOT take your Spironolactone tablet until further consultation. An urgent cardiology follow-up is booked for tomorrow at 10:30 AM.",
+            langCode: "te-IN"
+          };
+        } else if (lang === "hi") {
+          data = {
+            spokenText: "नमस्ते रमेश कुमार जी। आपके डिस्चार्ज के बाद के रक्त परीक्षण में पोटेशियम का स्तर गंभीर रूप से अधिक (6.4 mEq/L) पाया गया है। कृपया डॉक्टर से बात करने तक अपनी स्पाइरोनोलैक्टोन दवा न लें। कल सुबह 10:30 बजे आपके लिए आपातकालीन अपॉइंटमेंट बुक किया गया है।",
+            englishTranslation: "Hello Ramesh Kumar. Your blood test shows critical potassium levels (6.4 mEq/L). Please hold your Spironolactone medication until evaluated.",
+            langCode: "hi-IN"
+          };
+        } else if (lang === "es") {
+          data = {
+            spokenText: "Hola Ramesh Kumar. Su equipo médico identificó un resultado crítico: el potasio sérico es de 6.4 mEq/L. Por favor suspenda de inmediato su medicamento Espironolactona hasta nueva evaluación. Se ha reservado una cita urgente para mañana a las 10:30 AM.",
+            englishTranslation: "Hello Ramesh Kumar. Critical potassium detected (6.4 mEq/L). Please immediately hold your Spironolactone medication. Urgent appointment booked.",
+            langCode: "es-ES"
+          };
+        } else {
+          data = {
+            spokenText: "Hello Ramesh Kumar. Your clinical care team identified a critical lab result: Serum Potassium is 6.4 mEq/L (Critical High). Please immediately HOLD your Spironolactone medication until evaluated. An urgent cardiology follow-up is reserved for tomorrow at 10:30 AM.",
+            englishTranslation: "Direct English patient communication with urgent medication withhold directive.",
+            langCode: "en-US"
+          };
+        }
+      }
+
+      if (script) script.innerText = `"${data.spokenText}"`;
+      if (eng) eng.innerText = data.englishTranslation;
+      return data;
+    };
+
+    if (sel) {
+      sel.addEventListener("change", () => loadScript(sel.value));
+    }
+
+    if (btnStart) {
+      btnStart.addEventListener("click", async () => {
+        const lang = sel ? sel.value : "te";
+        const data = await loadScript(lang);
+        if (status) {
+          status.innerText = "CALL IN PROGRESS (TRANSMITTING)...";
+          status.style.borderColor = "#10b981";
+          status.style.color = "#34d399";
+        }
+
+        speakText(data.spokenText, data.langCode || "te-IN", () => {
+          if (status) {
+            status.innerText = "CALL COMPLETED / VERIFIED";
+            status.style.borderColor = "rgba(16, 185, 129, 0.4)";
+            status.style.color = "#34d399";
+          }
+        });
+      });
+    }
+
+    if (btnStop) {
+      btnStop.addEventListener("click", () => {
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
+        if (status) {
+          status.innerText = "CALL TERMINATED";
+          status.style.borderColor = "#ef4444";
+          status.style.color = "#f87171";
+        }
+      });
+    }
+  };
+
+  setupIVRSimulator("ivrLanguageSelect", "ivrSpokenScriptText", "ivrEnglishScriptText", "btnStartPatientCall", "btnStopPatientCall", "ivrCallStatus");
+  setupIVRSimulator("ivrLanguageSelectStudio", "ivrSpokenScriptTextStudio", "ivrEnglishScriptTextStudio", "btnStartPatientCallStudio", "btnStopPatientCallStudio", "ivrCallStatusStudio");
+}
