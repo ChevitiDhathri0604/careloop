@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CareLoop | Autonomous Clinical Safety Control Plane & Well-Architected Engine</title>
-  <link rel="stylesheet" href="style.css?v=4.0">
+  <link rel="stylesheet" href="style.css?v=4.1">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -1432,8 +1432,9 @@
         <div id="hudAiText" class="hud-text-content ai"></div>
       </div>
     </div>
-    <div class="hud-footer">
+    <div class="hud-footer" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
       <span>💡 Try saying: <em>"Approve Telugu outreach"</em>, <em>"Debrief clinical alert"</em>, <em>"Run demo scenario"</em></span>
+      <button id="btnRunSpeechCmd" title="Click to immediately send captured speech as a command" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9);border:1px solid #a78bfa;color:#fff;border-radius:6px;padding:5px 12px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;letter-spacing:0.3px;">⚡ Send Command</button>
     </div>
   </div>
 
@@ -1593,6 +1594,6 @@
     </div>
   </div>
 
-<script src="app.js?v=4.0"></script>
+<script src="app.js?v=4.1"></script>
 </body>
 </html>

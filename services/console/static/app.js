@@ -1812,6 +1812,9 @@ let speechRecognition = null;
 let isListening = false;
 let isSpeaking = false;
 let shouldKeepListening = false;
+let speechSilenceTimer = null;
+let accumulatedSpeech = "";
+let commandExecuted = false;
 
 // 1. Text-To-Speech (Speech Synthesis)
 function speakText(text, lang = "en-US", onEnd = null) {
@@ -1822,6 +1825,8 @@ function speakText(text, lang = "en-US", onEnd = null) {
   }
 
   window.speechSynthesis.cancel();
+  // Chrome bug: synthesis stalls if paused – resume before speaking
+  try { window.speechSynthesis.resume(); } catch(_) {}
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.rate = 0.95;
   utterance.pitch = 1.0;
@@ -2015,36 +2020,64 @@ function startSpeechEngine() {
 
   speechRecognition.onstart = () => {
     isListening = true;
+    accumulatedSpeech = "";
+    commandExecuted = false;
+    clearTimeout(speechSilenceTimer);
     updateVoiceUIState("listening");
     if (hudLive) hudLive.innerHTML = '<span class="interim-text">Listening... speak into your microphone</span>';
   };
 
   speechRecognition.onresult = (event) => {
     let interim = "";
-    let final = "";
+    let newFinal = "";
 
     for (let i = event.resultIndex; i < event.results.length; ++i) {
       if (event.results[i].isFinal) {
-        final += event.results[i][0].transcript;
+        newFinal += event.results[i][0].transcript;
       } else {
         interim += event.results[i][0].transcript;
       }
     }
 
-    const liveDisplay = final ? `<strong>${final}</strong> <span class="interim-text">${interim}</span>` : `<span class="interim-text">"${interim}"</span>`;
-    if (hudLive) hudLive.innerHTML = liveDisplay;
+    // Accumulate all speech (Chrome often never marks isFinal with continuous=true)
+    if (newFinal) accumulatedSpeech += " " + newFinal;
+    const displayText = (accumulatedSpeech + " " + interim).trim();
+
+    const liveDisplay = newFinal
+      ? `<strong>${(accumulatedSpeech).trim()}</strong> <span class="interim-text">${interim}</span>`
+      : `<span class="interim-text">"${displayText}"</span>`;
+    if (hudLive) hudLive.innerHTML = liveDisplay || '<span class="interim-text">Listening...</span>';
     if (userModal) userModal.innerHTML = liveDisplay;
     if (userStudio) userStudio.innerHTML = liveDisplay;
 
-    if (final && final.trim().length > 2) {
-      console.log("[VoiceAssistant] Final Speech Recognized:", final);
-      executeVoiceCommand(final.trim());
-      final = "";
+    // ── SILENCE DEBOUNCE: execute 900 ms after user stops talking ──────────
+    clearTimeout(speechSilenceTimer);
+    speechSilenceTimer = setTimeout(() => {
+      const toRun = (accumulatedSpeech + " " + interim).trim() || interim.trim();
+      if (toRun.length > 1 && !commandExecuted) {
+        commandExecuted = true;
+        shouldKeepListening = false;
+        try { speechRecognition.stop(); } catch (_) {}
+        executeVoiceCommand(toRun);
+      }
+    }, 900);
+
+    // Also fire immediately if Chrome does provide isFinal
+    if (newFinal && newFinal.trim().length > 2) {
+      clearTimeout(speechSilenceTimer);
+      if (!commandExecuted) {
+        commandExecuted = true;
+        shouldKeepListening = false;
+        try { speechRecognition.stop(); } catch (_) {}
+        console.log("[VoiceAssistant] Final Speech Recognized:", newFinal);
+        executeVoiceCommand(accumulatedSpeech.trim() || newFinal.trim());
+      }
     }
   };
 
   speechRecognition.onerror = (event) => {
     console.warn("[VoiceAssistant] Speech error:", event.error);
+    clearTimeout(speechSilenceTimer);
     if (event.error !== "no-speech") {
       isListening = false;
       updateVoiceUIState("idle");
@@ -2053,7 +2086,15 @@ function startSpeechEngine() {
   };
 
   speechRecognition.onend = () => {
-    if (shouldKeepListening && !isSpeaking) {
+    // Safety net: if speech engine stopped but we have unsent text, send it now
+    const leftover = accumulatedSpeech.trim();
+    if (leftover.length > 1 && !commandExecuted) {
+      commandExecuted = true;
+      shouldKeepListening = false;
+      executeVoiceCommand(leftover);
+    } else if (shouldKeepListening && !isSpeaking && !commandExecuted) {
+      accumulatedSpeech = "";
+      commandExecuted = false;
       try { speechRecognition.start(); } catch (_) {}
     } else {
       isListening = false;
@@ -2180,6 +2221,24 @@ function initVoiceAssistant() {
       executeVoiceCommand(cmd);
     });
   });
+
+  // ⚡ Send Command button in floating HUD
+  const btnRunCmd = document.getElementById("btnRunSpeechCmd");
+  if (btnRunCmd) {
+    btnRunCmd.addEventListener("click", () => {
+      const hudLive = document.getElementById("hudLiveText");
+      const toRun = accumulatedSpeech.trim() || (hudLive ? hudLive.innerText.replace(/^"|"$/g, "").trim() : "");
+      if (toRun.length > 1) {
+        clearTimeout(speechSilenceTimer);
+        commandExecuted = true;
+        shouldKeepListening = false;
+        if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} }
+        executeVoiceCommand(toRun);
+      } else {
+        if (hudLive) hudLive.innerHTML = '<span class="interim-text">Nothing heard yet — speak first, then click Send.</span>';
+      }
+    });
+  }
 
   // IVR Phone Call Simulators
   const setupIVRSimulator = (selId, scriptId, engId, startBtnId, stopBtnId, statusId) => {
