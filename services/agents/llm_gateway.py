@@ -180,7 +180,7 @@ class LLMGateway:
             headers={"Content-Type": "application/json"}
         )
         
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=4) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             candidates = data.get("candidates", [])
             if candidates and "content" in candidates[0]:
@@ -221,7 +221,7 @@ class LLMGateway:
             }
         )
 
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=4) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             content = data["choices"][0]["message"]["content"]
             tokens = data.get("usage", {}).get("total_tokens", len(prompt.split()) + len(content.split()))

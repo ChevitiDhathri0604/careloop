@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CareLoop | Autonomous Clinical Safety Control Plane & Well-Architected Engine</title>
-  <link rel="stylesheet" href="style.css?v=4.1">
+  <link rel="stylesheet" href="style.css?v=4.2">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -828,7 +828,12 @@
               </div>
             </div>
 
-            <div style="margin-top: 20px; width:100%;">
+            <div style="display:flex; gap:8px; width:100%; margin-top:14px;">
+              <input type="text" id="studioVoiceInput" class="form-input" placeholder="Or type any voice command (e.g. 'Debrief alerts', 'Run demo')..." style="flex:1; font-size:12.5px;">
+              <button id="btnStudioSendText" class="btn btn-primary btn-sm" style="white-space:nowrap;">▶ Send</button>
+            </div>
+
+            <div style="margin-top: 18px; width:100%;">
               <div style="font-size:11px; text-transform:uppercase; color:var(--text-muted); font-weight:700; margin-bottom:8px; text-align:left;">
                 ⚡ 1-Click Simulated Voice Commands (Works even in noisy rooms):
               </div>
@@ -1431,6 +1436,10 @@
         <span class="hud-role-tag ai">CARELOOP AI RESPONSE:</span>
         <div id="hudAiText" class="hud-text-content ai"></div>
       </div>
+      <div style="display:flex; gap:6px; margin-top:4px;">
+        <input type="text" id="hudTextInput" placeholder="Type command if mic unavailable (e.g. debrief, approve, run demo)..." style="flex:1; background:#0b1220; border:1px solid #334155; color:#f1f5f9; border-radius:6px; padding:6px 10px; font-size:12px; outline:none;">
+        <button id="btnHudSendText" style="background:linear-gradient(135deg,#059669,#10b981); border:1px solid #34d399; color:#fff; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap;">▶ Run</button>
+      </div>
     </div>
     <div class="hud-footer" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
       <span>💡 Try saying: <em>"Approve Telugu outreach"</em>, <em>"Debrief clinical alert"</em>, <em>"Run demo scenario"</em></span>
@@ -1438,11 +1447,11 @@
     </div>
   </div>
 
-  <div id="floatingVoiceWidget" class="floating-voice-widget" title="Open CareLoop Hands-Free Voice Assistant">
-    <div class="voice-pulse-ring"></div>
+  <div id="floatingVoiceWidget" class="floating-voice-widget" title="Click to Start/Stop Voice Assistant">
+    <div class="voice-pulse-ring" id="voicePulseRing"></div>
     <button id="btnFloatingVoice" class="floating-voice-btn">
       <span class="voice-icon">🎙️</span>
-      <span class="voice-text">Voice Assistant</span>
+      <span class="voice-text" id="floatingMicText">Voice Assistant</span>
     </button>
   </div>
 
@@ -1497,8 +1506,13 @@
               </div>
             </div>
 
+            <div style="display:flex; gap:8px; width:100%; margin-top:14px;">
+              <input type="text" id="modalVoiceInput" class="form-input" placeholder="Or type any clinical command (e.g. 'Debrief alerts', 'Check audit chain')..." style="flex:1; font-size:12.5px;">
+              <button id="btnModalSendText" class="btn btn-primary btn-sm" style="white-space:nowrap;">▶ Send</button>
+            </div>
+
             <!-- Quick Clickable Voice Commands (For evaluators / noisy environments) -->
-            <div style="margin-top: 18px; width: 100%;">
+            <div style="margin-top: 16px; width: 100%;">
               <div style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px; margin-bottom: 6px;">
                 ⚡ Quick Clickable Voice Commands (Simulate Speech):
               </div>
@@ -1594,6 +1608,6 @@
     </div>
   </div>
 
-<script src="app.js?v=4.1"></script>
+<script src="app.js?v=4.2"></script>
 </body>
 </html>

@@ -242,6 +242,7 @@ def serve_web_console():
     @control_plane_app.get("/console")
     @control_plane_app.get("/story")
     @control_plane_app.get("/scientist")
+    @control_plane_app.get("/voice")
     def serve_index():
         return FileResponse(str(static_path / "index.html"), headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 

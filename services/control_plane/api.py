@@ -600,7 +600,7 @@ async def process_voice_command(req: VoiceCommandRequest):
         }
 
     # 3. RUN DEMO SCENARIO
-    elif any(k in raw_cmd for k in ["run demo", "simulate", "trigger scenario", "trigger lab", "start demo"]):
+    elif any(k in raw_cmd for k in ["demo", "simulate", "trigger scenario", "trigger lab"]):
         res = await run_full_demo()
         return {
             "success": True,
@@ -636,7 +636,7 @@ async def process_voice_command(req: VoiceCommandRequest):
     # 5. CHECK AUDIT CHAIN
     elif any(k in raw_cmd for k in ["audit", "verify", "ledger", "hash chain", "tamper"]):
         valid = action_ledger.verify_audit_chain()
-        total_entries = len(action_ledger.actions) + len(action_ledger.audit_chain)
+        total_entries = len(action_ledger.actions) + len(action_ledger.audit_log)
         if valid:
             spoken = f"Cryptographic audit chain verified. Zero tampering detected across all {total_entries} records. Integrity is 100% valid."
         else:
@@ -649,7 +649,7 @@ async def process_voice_command(req: VoiceCommandRequest):
         }
 
     # 6. CLOSE SAFETY LOOP
-    elif any(k in raw_cmd for k in ["close loop", "resolve loop", "mark resolved"]):
+    elif ("close" in raw_cmd and "loop" in raw_cmd) or ("resolve" in raw_cmd and "loop" in raw_cmd) or "mark resolved" in raw_cmd:
         active_loops = loop_tracker.get_active_loops()
         open_loops = [l for l in active_loops if l.get("status") in ["OPEN", "CONTACTED", "ESCALATED"]]
         if open_loops:
@@ -669,12 +669,20 @@ async def process_voice_command(req: VoiceCommandRequest):
 
     # 7. QUARANTINE / KILL SWITCH
     elif any(k in raw_cmd for k in ["quarantine", "kill switch", "stop billing"]):
-        billing_agent.is_quarantined = True
-        billing_agent.is_active = False
+        behaviour_monitor.manual_kill_switch("billing-agent", "Emergency kill switch triggered via Clinician Voice Assistant")
         return {
             "success": True,
             "action": "QUARANTINED",
             "spokenResponse": "Emergency kill switch engaged. Billing agent has been quarantined in under 10 milliseconds."
+        }
+
+    # 8. RESTORE AGENT
+    elif any(k in raw_cmd for k in ["restore", "unquarantine", "enable billing", "resume billing"]):
+        behaviour_monitor.reset_agent("billing-agent")
+        return {
+            "success": True,
+            "action": "RESTORED",
+            "spokenResponse": "Billing agent has been restored to active duty."
         }
 
     # Default fallback

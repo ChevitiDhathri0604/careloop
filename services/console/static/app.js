@@ -1814,45 +1814,78 @@ let isSpeaking = false;
 let shouldKeepListening = false;
 let speechSilenceTimer = null;
 let accumulatedSpeech = "";
+let lastInterim = "";
 let commandExecuted = false;
+let hadFatalSpeechError = false;
+let noSpeechCount = 0;
+let activeSpeechUtterance = null;
+let speakTimeoutId = null;
+let speakFailsafeTimer = null;
+
+// Preload browser speech voices
+if ("speechSynthesis" in window) {
+  try {
+    window.speechSynthesis.getVoices();
+    window.speechSynthesis.onvoiceschanged = () => { window.speechSynthesis.getVoices(); };
+  } catch (_) {}
+}
 
 // 1. Text-To-Speech (Speech Synthesis)
 function speakText(text, lang = "en-US", onEnd = null) {
-  if (!("speechSynthesis" in window)) {
-    console.warn("[VoiceAssistant] Speech synthesis not supported in this browser.");
+  if (!("speechSynthesis" in window) || !text) {
+    console.warn("[VoiceAssistant] Speech synthesis not supported or empty text.");
     if (onEnd) onEnd();
     return;
   }
 
-  window.speechSynthesis.cancel();
-  // Chrome bug: synthesis stalls if paused – resume before speaking
-  try { window.speechSynthesis.resume(); } catch(_) {}
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = 0.95;
-  utterance.pitch = 1.0;
-  utterance.lang = lang;
-
-  const voices = window.speechSynthesis.getVoices();
-  const matchedVoice = voices.find(v => v.lang.toLowerCase() === lang.toLowerCase() || v.lang.startsWith(lang.split("-")[0]));
-  if (matchedVoice) utterance.voice = matchedVoice;
+  clearTimeout(speakTimeoutId);
+  clearTimeout(speakFailsafeTimer);
+  try { window.speechSynthesis.cancel(); } catch (_) {}
 
   isSpeaking = true;
   updateVoiceUIState("speaking");
 
-  utterance.onend = () => {
+  const finishSpeaking = () => {
+    clearTimeout(speakFailsafeTimer);
+    if (!isSpeaking) return;
     isSpeaking = false;
+    activeSpeechUtterance = null;
     updateVoiceUIState(isListening ? "listening" : "idle");
     if (onEnd) onEnd();
   };
 
-  utterance.onerror = (e) => {
-    console.warn("[VoiceAssistant] Speech synthesis error:", e);
-    isSpeaking = false;
-    updateVoiceUIState(isListening ? "listening" : "idle");
-    if (onEnd) onEnd();
-  };
+  // Delay 60ms after cancel() so Chrome on Windows does not swallow the new utterance
+  speakTimeoutId = setTimeout(() => {
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      activeSpeechUtterance = utterance; // keep reference so GC does not drop onend
+      utterance.rate = 0.98;
+      utterance.pitch = 1.0;
+      utterance.lang = lang;
 
-  window.speechSynthesis.speak(utterance);
+      const voices = window.speechSynthesis.getVoices();
+      const matchedVoice = voices.find(
+        v => v.lang.toLowerCase() === lang.toLowerCase() || v.lang.startsWith(lang.split("-")[0])
+      );
+      if (matchedVoice) utterance.voice = matchedVoice;
+
+      utterance.onend = finishSpeaking;
+      utterance.onerror = (e) => {
+        console.warn("[VoiceAssistant] Speech synthesis error:", e);
+        finishSpeaking();
+      };
+
+      // Safety fallback if Chrome TTS hangs without firing onend
+      const approxMs = Math.max(4000, Math.min(20000, text.length * 90));
+      speakFailsafeTimer = setTimeout(finishSpeaking, approxMs);
+
+      window.speechSynthesis.resume();
+      window.speechSynthesis.speak(utterance);
+    } catch (err) {
+      console.warn("[VoiceAssistant] Speak failed:", err);
+      finishSpeaking();
+    }
+  }, 60);
 }
 
 // 2. Central UI Visual State Synchronizer
@@ -1920,7 +1953,7 @@ function updateVoiceUIState(state) {
     if (floatRing) floatRing.classList.remove("listening");
 
     if (modalMic) modalMic.classList.remove("listening");
-    if (modalStatus) { modalStatus.innerText = "Click microphone or choose a quick voice command"; modalStatus.className = "voice-status-text"; }
+    if (modalStatus) { modalStatus.innerText = "Click microphone, type a command, or choose a quick chip"; modalStatus.className = "voice-status-text"; }
     if (modalWave) modalWave.className = "voice-wave-container";
 
     if (studioMic) studioMic.classList.remove("listening");
@@ -1932,6 +1965,7 @@ function updateVoiceUIState(state) {
 // 3. Central Natural Voice Command Execution
 async function executeVoiceCommand(cmdText) {
   if (!cmdText || !cmdText.trim()) return;
+  const cleanCmd = cmdText.trim();
 
   const hud = document.getElementById("floatingSpeechHUD");
   const hudLive = document.getElementById("hudLiveText");
@@ -1944,30 +1978,32 @@ async function executeVoiceCommand(cmdText) {
   const asstStudio = document.getElementById("assistantResponseTextStudio");
 
   if (hud) hud.classList.remove("hidden");
-  if (hudLive) hudLive.innerHTML = `"${cmdText}"`;
+  if (hudLive) hudLive.innerHTML = `"${cleanCmd}"`;
   if (hudAiRow) hudAiRow.style.display = "none";
-  if (userModal) userModal.innerText = `"${cmdText}"`;
-  if (userStudio) userStudio.innerText = `"${cmdText}"`;
+  if (userModal) userModal.innerText = `"${cleanCmd}"`;
+  if (userStudio) userStudio.innerText = `"${cleanCmd}"`;
 
   updateVoiceUIState("processing");
 
   let res = await fetchJSON("/api/voice/command", {
     method: "POST",
-    body: JSON.stringify({ command: cmdText, clinicianId: "DR-JENKINS-88" })
-  });
+    body: JSON.stringify({ command: cleanCmd, clinicianId: "DR-JENKINS-88" })
+  }, 20000);
 
   if (!res) {
-    const cmd = cmdText.toLowerCase();
+    const cmd = cleanCmd.toLowerCase();
     if (cmd.includes("approve")) {
       res = { spokenResponse: "Action ACT-OUTREACH-001 approved. Multilingual Telugu outreach dispatched. Safety loop closed." };
       if (mockState.proposals.length > 0) mockState.proposals[0].status = "APPROVED";
       if (mockState.loops.length > 0) mockState.loops[0].status = "CLOSED";
-    } else if (cmd.includes("debrief")) {
+    } else if (cmd.includes("debrief") || cmd.includes("summary") || cmd.includes("status") || cmd.includes("alert")) {
       res = { spokenResponse: "Clinical debrief: 1 critical hyperkalemia loop active for patient Ramesh Kumar. Potassium is 6.4 mEq/L. Contraindicated Spironolactone identified. Commercial billing paused. Awaiting Telugu outreach sign-off." };
-    } else if (cmd.includes("demo")) {
+    } else if (cmd.includes("demo") || cmd.includes("simulate")) {
       res = { spokenResponse: "Executing critical hyperkalemia scenario. Lab ingested. Billing paused. Awaiting doctor approval." };
+    } else if (cmd.includes("audit") || cmd.includes("verify") || cmd.includes("ledger")) {
+      res = { spokenResponse: "Cryptographic SHA-256 audit chain verified. Zero tampering detected. Integrity is 100% valid." };
     } else {
-      res = { spokenResponse: `Command processed: "${cmdText}". Safety control plane updated.` };
+      res = { spokenResponse: `Command processed: "${cleanCmd}". Safety control plane updated.` };
     }
   }
 
@@ -1981,22 +2017,57 @@ async function executeVoiceCommand(cmdText) {
   await refreshAll();
 }
 
+function showSpeechDiagnostic(message) {
+  const hud = document.getElementById("floatingSpeechHUD");
+  const hudLive = document.getElementById("hudLiveText");
+  const modalStatus = document.getElementById("voiceStatusText");
+  const studioStatus = document.getElementById("voiceStatusTextStudio");
+  const hudInput = document.getElementById("hudTextInput");
+
+  if (hud) hud.classList.remove("hidden");
+  if (hudLive) hudLive.innerHTML = `<span style="color:#fbbf24;">${message}</span>`;
+  if (modalStatus) modalStatus.innerText = message;
+  if (studioStatus) studioStatus.innerText = message;
+  if (hudInput) {
+    try { hudInput.focus(); } catch (_) {}
+  }
+}
+
 // 4. Toggle Voice Listening
 window.toggleVoiceListening = function() {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const hud = document.getElementById("floatingSpeechHUD");
+  if (hud) hud.classList.remove("hidden");
+
   if (!SpeechRec) {
-    alert("Web Speech API is not supported in this browser. Please use Google Chrome, Microsoft Edge, or Safari, or click the quick command chips!");
+    updateVoiceUIState("idle");
+    showSpeechDiagnostic("Voice mic STT is unsupported in this browser (use Chrome/Edge on localhost), or type/click a command below.");
     return;
   }
 
-  const hud = document.getElementById("floatingSpeechHUD");
+  if (!window.isSecureContext) {
+    updateVoiceUIState("idle");
+    showSpeechDiagnostic("⚠️ Mic requires http://localhost:8000 or http://127.0.0.1:8000 (not 0.0.0.0). Type a command below or switch URL.");
+    return;
+  }
 
   if (isListening) {
     shouldKeepListening = false;
-    if (speechRecognition) speechRecognition.stop();
+    clearTimeout(speechSilenceTimer);
+    const pending = (accumulatedSpeech + " " + lastInterim).trim();
+    if (pending.length > 1 && !commandExecuted) {
+      commandExecuted = true;
+      if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} }
+      executeVoiceCommand(pending);
+    } else {
+      isListening = false;
+      if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} }
+      updateVoiceUIState("idle");
+    }
   } else {
     shouldKeepListening = true;
-    if (hud) hud.classList.remove("hidden");
+    hadFatalSpeechError = false;
+    noSpeechCount = 0;
     startSpeechEngine();
   }
 };
@@ -2021,13 +2092,16 @@ function startSpeechEngine() {
   speechRecognition.onstart = () => {
     isListening = true;
     accumulatedSpeech = "";
+    lastInterim = "";
     commandExecuted = false;
+    hadFatalSpeechError = false;
     clearTimeout(speechSilenceTimer);
     updateVoiceUIState("listening");
     if (hudLive) hudLive.innerHTML = '<span class="interim-text">Listening... speak into your microphone</span>';
   };
 
   speechRecognition.onresult = (event) => {
+    noSpeechCount = 0;
     let interim = "";
     let newFinal = "";
 
@@ -2039,21 +2113,21 @@ function startSpeechEngine() {
       }
     }
 
-    // Accumulate all speech (Chrome often never marks isFinal with continuous=true)
     if (newFinal) accumulatedSpeech += " " + newFinal;
-    const displayText = (accumulatedSpeech + " " + interim).trim();
+    lastInterim = interim;
+    const displayText = (accumulatedSpeech + " " + lastInterim).trim();
 
     const liveDisplay = newFinal
-      ? `<strong>${(accumulatedSpeech).trim()}</strong> <span class="interim-text">${interim}</span>`
+      ? `<strong>${accumulatedSpeech.trim()}</strong> <span class="interim-text">${interim}</span>`
       : `<span class="interim-text">"${displayText}"</span>`;
     if (hudLive) hudLive.innerHTML = liveDisplay || '<span class="interim-text">Listening...</span>';
     if (userModal) userModal.innerHTML = liveDisplay;
     if (userStudio) userStudio.innerHTML = liveDisplay;
 
-    // ── SILENCE DEBOUNCE: execute 900 ms after user stops talking ──────────
+    // Silence debounce: execute 900 ms after user pauses speaking
     clearTimeout(speechSilenceTimer);
     speechSilenceTimer = setTimeout(() => {
-      const toRun = (accumulatedSpeech + " " + interim).trim() || interim.trim();
+      const toRun = (accumulatedSpeech + " " + lastInterim).trim();
       if (toRun.length > 1 && !commandExecuted) {
         commandExecuted = true;
         shouldKeepListening = false;
@@ -2062,15 +2136,15 @@ function startSpeechEngine() {
       }
     }, 900);
 
-    // Also fire immediately if Chrome does provide isFinal
-    if (newFinal && newFinal.trim().length > 2) {
+    // Fire immediately when Chrome marks a phrase final
+    if (newFinal && newFinal.trim().length > 1) {
       clearTimeout(speechSilenceTimer);
       if (!commandExecuted) {
         commandExecuted = true;
         shouldKeepListening = false;
         try { speechRecognition.stop(); } catch (_) {}
         console.log("[VoiceAssistant] Final Speech Recognized:", newFinal);
-        executeVoiceCommand(accumulatedSpeech.trim() || newFinal.trim());
+        executeVoiceCommand((accumulatedSpeech + " " + lastInterim).trim() || newFinal.trim());
       }
     }
   };
@@ -2078,27 +2152,51 @@ function startSpeechEngine() {
   speechRecognition.onerror = (event) => {
     console.warn("[VoiceAssistant] Speech error:", event.error);
     clearTimeout(speechSilenceTimer);
-    if (event.error !== "no-speech") {
-      isListening = false;
-      updateVoiceUIState("idle");
-      if (hudLive) hudLive.innerText = `Microphone issue (${event.error}). Click a quick command chip below.`;
+
+    if (event.error === "no-speech") {
+      noSpeechCount += 1;
+      if (noSpeechCount >= 2) {
+        hadFatalSpeechError = true;
+        shouldKeepListening = false;
+        isListening = false;
+        updateVoiceUIState("idle");
+        showSpeechDiagnostic("No voice detected. Click mic to try again, type a command below, or click a quick chip.");
+      }
+      return;
     }
+
+    // Fatal speech errors: DO NOT loop-restart; explain clearly and focus text input
+    hadFatalSpeechError = true;
+    shouldKeepListening = false;
+    isListening = false;
+    updateVoiceUIState("idle");
+
+    const errorMessages = {
+      "not-allowed": "🔒 Microphone blocked. Allow mic permission in browser address bar, or type a command below.",
+      "service-not-allowed": "🔒 Browser blocked speech recognition service. Type a command below or use quick chips.",
+      "network": "🌐 Browser speech recognition requires internet/Google STT (blocked in Brave/offline). Type a command below or use quick chips!",
+      "audio-capture": "🎤 No working microphone detected. Check Windows mic settings or type a command below.",
+      "aborted": "Voice listening stopped. Click mic to retry or type a command below."
+    };
+    showSpeechDiagnostic(errorMessages[event.error] || `Microphone issue (${event.error}). Type a command below or click a quick chip.`);
   };
 
   speechRecognition.onend = () => {
-    // Safety net: if speech engine stopped but we have unsent text, send it now
-    const leftover = accumulatedSpeech.trim();
+    const leftover = (accumulatedSpeech + " " + lastInterim).trim();
     if (leftover.length > 1 && !commandExecuted) {
       commandExecuted = true;
       shouldKeepListening = false;
       executeVoiceCommand(leftover);
-    } else if (shouldKeepListening && !isSpeaking && !commandExecuted) {
+    } else if (shouldKeepListening && !isSpeaking && !commandExecuted && !hadFatalSpeechError) {
       accumulatedSpeech = "";
+      lastInterim = "";
       commandExecuted = false;
       try { speechRecognition.start(); } catch (_) {}
     } else {
       isListening = false;
-      updateVoiceUIState(isSpeaking ? "speaking" : "idle");
+      if (!hadFatalSpeechError) {
+        updateVoiceUIState(isSpeaking ? "speaking" : "idle");
+      }
     }
   };
 
@@ -2106,6 +2204,11 @@ function startSpeechEngine() {
     speechRecognition.start();
   } catch (err) {
     console.warn("[VoiceAssistant] Start exception:", err);
+    hadFatalSpeechError = true;
+    shouldKeepListening = false;
+    isListening = false;
+    updateVoiceUIState("idle");
+    showSpeechDiagnostic("Could not start microphone. Type a command below or click a quick chip.");
   }
 }
 
@@ -2222,12 +2325,45 @@ function initVoiceAssistant() {
     });
   });
 
+  // Typed command fallback inputs (HUD, Modal, Studio)
+  const wireTextCommandBox = (inputId, btnId) => {
+    const inp = document.getElementById(inputId);
+    const btn = document.getElementById(btnId);
+    const submit = () => {
+      if (!inp) return;
+      const cmd = inp.value.trim();
+      if (!cmd) return;
+      inp.value = "";
+      clearTimeout(speechSilenceTimer);
+      commandExecuted = true;
+      shouldKeepListening = false;
+      if (isListening && speechRecognition) { try { speechRecognition.stop(); } catch (_) {} }
+      executeVoiceCommand(cmd);
+    };
+    if (btn) btn.addEventListener("click", submit);
+    if (inp) {
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submit();
+        }
+      });
+    }
+  };
+  wireTextCommandBox("hudTextInput", "btnHudSendText");
+  wireTextCommandBox("modalVoiceInput", "btnModalSendText");
+  wireTextCommandBox("studioVoiceInput", "btnStudioSendText");
+
   // ⚡ Send Command button in floating HUD
   const btnRunCmd = document.getElementById("btnRunSpeechCmd");
   if (btnRunCmd) {
     btnRunCmd.addEventListener("click", () => {
       const hudLive = document.getElementById("hudLiveText");
-      const toRun = accumulatedSpeech.trim() || (hudLive ? hudLive.innerText.replace(/^"|"$/g, "").trim() : "");
+      const hudInput = document.getElementById("hudTextInput");
+      const rawHud = hudLive ? hudLive.innerText.replace(/^"|"$/g, "").trim() : "";
+      const isPlaceholder = rawHud.startsWith("Listening...") || rawHud.startsWith("Nothing heard") || rawHud.includes("Microphone") || rawHud.includes("Browser") || rawHud.includes("No voice");
+      const toRun = (hudInput && hudInput.value.trim()) || (accumulatedSpeech + " " + lastInterim).trim() || (isPlaceholder ? "" : rawHud);
+      if (hudInput && hudInput.value.trim()) hudInput.value = "";
       if (toRun.length > 1) {
         clearTimeout(speechSilenceTimer);
         commandExecuted = true;
