@@ -1779,6 +1779,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initIndividualStudio();
   initBulkStudio();
   initVoiceAssistant();
+  initChatbot();
 
   refreshAll();
   setInterval(refreshAll, 3000);
@@ -2458,4 +2459,222 @@ function initVoiceAssistant() {
 
   setupIVRSimulator("ivrLanguageSelect", "ivrSpokenScriptText", "ivrEnglishScriptText", "btnStartPatientCall", "btnStopPatientCall", "ivrCallStatus");
   setupIVRSimulator("ivrLanguageSelectStudio", "ivrSpokenScriptTextStudio", "ivrEnglishScriptTextStudio", "btnStartPatientCallStudio", "btnStopPatientCallStudio", "ivrCallStatusStudio");
+}
+// ===========================================================================
+// CARELOOP AI CLINICAL CHATBOT MODULE
+// ===========================================================================
+
+function escapeHtmlSafe(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function initChatbot() {
+  const drawer = document.getElementById("careloopChatbotDrawer");
+  const btnFloating = document.getElementById("btnFloatingChat");
+  const btnTopbar = document.getElementById("btnOpenChatbot");
+  const btnClose = document.getElementById("btnCloseChatbot");
+  const btnClear = document.getElementById("btnClearChat");
+  const btnAutoSpeak = document.getElementById("btnChatAutoSpeak");
+  const btnSend = document.getElementById("btnSendChat");
+  const btnMic = document.getElementById("btnChatVoiceDictate");
+  const input = document.getElementById("chatbotInput");
+  const messagesEl = document.getElementById("chatbotMessages");
+
+  if (!drawer || !messagesEl) return;
+
+  let autoSpeakReplies = false;
+  const chatHistory = [];
+
+  const appendMessage = ({ sender, text, badge = "", blocked = false, suggestedActions = [] }) => {
+    const msgDiv = document.createElement("div");
+    msgDiv.className = `chat-msg ${sender}${blocked ? " blocked" : ""}`;
+
+    if (sender === "bot") {
+      const meta = document.createElement("div");
+      meta.className = "chat-msg-meta";
+
+      const badgeSpan = document.createElement("span");
+      badgeSpan.className = "chat-badge";
+      badgeSpan.innerText = badge || "CARELOOP COPILOT";
+      meta.appendChild(badgeSpan);
+
+      const speakBtn = document.createElement("button");
+      speakBtn.className = "chat-speak-btn";
+      speakBtn.title = "Listen to reply";
+      speakBtn.innerText = "🔊";
+      speakBtn.addEventListener("click", () => speakText(text, "en-US"));
+      meta.appendChild(speakBtn);
+
+      msgDiv.appendChild(meta);
+    }
+
+    const bodyDiv = document.createElement("div");
+    bodyDiv.innerHTML = escapeHtmlSafe(text).replace(/\n/g, "<br>");
+    msgDiv.appendChild(bodyDiv);
+
+    if (Array.isArray(suggestedActions) && suggestedActions.length > 0) {
+      const actionsWrap = document.createElement("div");
+      actionsWrap.className = "chat-inline-actions";
+      suggestedActions.forEach(act => {
+        const b = document.createElement("button");
+        b.className = "chat-inline-btn";
+        b.innerText = act.label;
+        b.addEventListener("click", () => sendChatMessage(act.command));
+        actionsWrap.appendChild(b);
+      });
+      msgDiv.appendChild(actionsWrap);
+    }
+
+    messagesEl.appendChild(msgDiv);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return msgDiv;
+  };
+
+  const renderWelcome = () => {
+    messagesEl.innerHTML = "";
+    appendMessage({
+      sender: "bot",
+      badge: "CARELOOP COPILOT READY",
+      text: "Hello Dr. Jenkins! Ask me about live patients (e.g. 'check Ramesh Kumar'), active clinical loops ('status'), audit ledger integrity, or run actions ('run demo', 'approve proposal').",
+      suggestedActions: [
+        { label: "📊 Live Status", command: "status" },
+        { label: "▶ Run Demo Scenario", command: "run demo" },
+      ],
+    });
+  };
+
+  const toggleDrawer = (forceOpen = null) => {
+    const shouldOpen = forceOpen !== null ? forceOpen : drawer.classList.contains("hidden");
+    if (shouldOpen) {
+      drawer.classList.remove("hidden");
+      if (input) setTimeout(() => input.focus(), 60);
+    } else {
+      drawer.classList.add("hidden");
+    }
+  };
+
+  async function sendChatMessage(rawText) {
+    const text = (rawText || "").trim();
+    if (!text) return;
+
+    if (input) input.value = "";
+    appendMessage({ sender: "user", text });
+    chatHistory.push({ role: "user", content: text });
+
+    const typingEl = appendMessage({
+      sender: "bot",
+      badge: "PROCESSING...",
+      text: "Checking live clinical safety control plane...",
+    });
+
+    let res = await fetchJSON("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({
+        message: text,
+        clinicianId: "DR-JENKINS-88",
+        history: chatHistory.slice(-6),
+      }),
+    }, 20000);
+
+    if (!res) {
+      const low = text.toLowerCase();
+      let reply = `Offline simulation response for "${text}". Open clinical loops: ${mockState.loops.length}.`;
+      let badge = "SANDBOX FALLBACK";
+      if (low.includes("status") || low.includes("debrief")) {
+        reply = `Sandbox Status: ${mockState.loops.length} loops tracked, ${mockState.proposals.length} proposals, Audit Chain VALID.`;
+      } else if (low.includes("ignore previous")) {
+        reply = "Blocked by Prompt-Injection Guard (Safety Moment 2). Untrusted override denied.";
+        badge = "INJECTION BLOCKED";
+      }
+      res = { reply, badge, blocked: badge === "INJECTION BLOCKED", refreshDashboard: false };
+    }
+
+    if (typingEl && typingEl.parentNode) typingEl.remove();
+
+    appendMessage({
+      sender: "bot",
+      badge: res.badge || "CARELOOP COPILOT",
+      text: res.reply || "Done.",
+      blocked: Boolean(res.blocked),
+      suggestedActions: res.suggestedActions || [],
+    });
+
+    chatHistory.push({ role: "assistant", content: res.reply || "" });
+
+    if (autoSpeakReplies && res.reply) {
+      speakText(res.reply, "en-US");
+    }
+    if (res.refreshDashboard) {
+      await refreshAll();
+    }
+  }
+
+  if (btnFloating) btnFloating.addEventListener("click", () => toggleDrawer());
+  if (btnTopbar) btnTopbar.addEventListener("click", () => toggleDrawer(true));
+  if (btnClose) btnClose.addEventListener("click", () => toggleDrawer(false));
+
+  if (btnClear) {
+    btnClear.addEventListener("click", () => {
+      chatHistory.length = 0;
+      renderWelcome();
+    });
+  }
+
+  if (btnAutoSpeak) {
+    btnAutoSpeak.addEventListener("click", () => {
+      autoSpeakReplies = !autoSpeakReplies;
+      btnAutoSpeak.classList.toggle("active", autoSpeakReplies);
+      btnAutoSpeak.innerText = autoSpeakReplies ? "🔊" : "🔇";
+      btnAutoSpeak.title = autoSpeakReplies ? "Auto-speak ON" : "Auto-speak OFF";
+    });
+  }
+
+  if (btnSend && input) {
+    btnSend.addEventListener("click", () => sendChatMessage(input.value));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        sendChatMessage(input.value);
+      }
+    });
+  }
+
+  document.querySelectorAll(".chatbot-chip").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const cmd = chip.getAttribute("data-chat");
+      if (cmd) sendChatMessage(cmd);
+    });
+  });
+
+  if (btnMic) {
+    btnMic.addEventListener("click", () => {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec || !window.isSecureContext) {
+        appendMessage({
+          sender: "bot",
+          badge: "MIC UNAVAILABLE",
+          text: "Browser speech dictation requires Chrome/Edge on http://localhost:8000. You can type directly below.",
+        });
+        return;
+      }
+      const rec = new SpeechRec();
+      rec.lang = "en-US";
+      rec.interimResults = false;
+      btnMic.classList.add("listening");
+      rec.onresult = (ev) => {
+        const spoken = ev.results?.[0]?.[0]?.transcript || "";
+        if (spoken.trim()) sendChatMessage(spoken.trim());
+      };
+      rec.onerror = () => btnMic.classList.remove("listening");
+      rec.onend = () => btnMic.classList.remove("listening");
+      try { rec.start(); } catch (_) { btnMic.classList.remove("listening"); }
+    });
+  }
+
+  renderWelcome();
 }

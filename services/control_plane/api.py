@@ -746,3 +746,244 @@ def get_patient_voice_script(lang: str = "te", patient_name: str = "Ramesh Kumar
         "spokenText": outreach["message"],
         "englishTranslation": outreach["back_translation"]
     }
+# ===========================================================================
+# CARELOOP AI CLINICAL CHATBOT ENDPOINT (/api/chat)
+# ===========================================================================
+
+class ChatRequest(BaseModel):
+    message: str
+    clinicianId: Optional[str] = "DR-JENKINS-88"
+    history: Optional[List[Dict[str, str]]] = []
+
+
+@app.post("/api/chat")
+async def careloop_chatbot(req: ChatRequest):
+    """
+    Context-aware Clinical Safety Control Plane Chatbot.
+    - Enforces Safety Moment 2 (Prompt-Injection Guard) on all inbound chat text
+    - Supports live patient DB queries, clinical loop/proposal summaries, and SHA-256 audit verification
+    - Executes safe control-plane actions (run demo, approve/reject proposals, quarantine/restore)
+    - Answers CareLoop architecture, OPA risk tier (T0/T1/T2), and clinical acronym questions
+    """
+    msg = (req.message or "").strip()
+    if not msg:
+        return {
+            "reply": "Please enter a question or command (for example: 'status', 'check Ramesh Kumar', 'run demo', or 'verify audit chain').",
+            "badge": "READY",
+            "refreshDashboard": False,
+        }
+
+    # 1. Safety Moment 2: Prompt-Injection Guard
+    is_safe, reason, meta = injection_guard.inspect_text(msg, source_identifier="chatbot_ui")
+    if not is_safe:
+        return {
+            "reply": (
+                f"Blocked by CareLoop Prompt-Injection Guard (Safety Moment 2). "
+                f"Reason: {reason}. Untrusted instructions cannot bypass RBAC or exfiltrate patient data."
+            ),
+            "blocked": True,
+            "badge": "INJECTION BLOCKED",
+            "refreshDashboard": True,
+        }
+
+    low = msg.lower()
+
+    # 2. Check direct executable clinical control-plane commands
+    if any(k in low for k in ["run demo", "trigger demo", "start demo", "simulate scenario", "hyperkalemia demo"]):
+        await run_full_demo()
+        return {
+            "reply": (
+                "Critical hyperkalemia scenario executed for Ramesh Kumar (P-84920): "
+                "Serum Potassium 6.4 mEq/L ingested, Spironolactone interaction flagged, urgent cardiology slot auto-booked (T1), "
+                "commercial invoice ($1,450) PAUSED by Conflict Rule (Safety Moment 1), and Telugu outreach queued for T2 sign-off."
+            ),
+            "badge": "DEMO EXECUTED",
+            "action": "DEMO_RUN",
+            "suggestedActions": [
+                {"label": "✔ Approve Pending Outreach", "command": "approve proposal"},
+                {"label": "📊 View Live Status", "command": "status"},
+            ],
+            "refreshDashboard": True,
+        }
+
+    if any(k in low for k in ["approve proposal", "approve outreach", "approve pending", "sign off"]) or low in ["approve", "approve it"]:
+        res = await process_voice_command(VoiceCommandRequest(command="approve", clinicianId=req.clinicianId))
+        return {
+            "reply": res["spokenResponse"],
+            "badge": "APPROVED (T2)" if res.get("success") else "NO PENDING",
+            "action": res.get("action"),
+            "refreshDashboard": True,
+        }
+
+    if any(k in low for k in ["reject proposal", "reject outreach", "override proposal"]) or low in ["reject", "decline"]:
+        res = await process_voice_command(VoiceCommandRequest(command="reject", clinicianId=req.clinicianId))
+        return {
+            "reply": res["spokenResponse"],
+            "badge": "REJECTED" if res.get("success") else "NO PENDING",
+            "action": res.get("action"),
+            "refreshDashboard": True,
+        }
+
+    if ("close" in low and "loop" in low) or ("resolve" in low and "loop" in low):
+        res = await process_voice_command(VoiceCommandRequest(command="close loop", clinicianId=req.clinicianId))
+        return {
+            "reply": res["spokenResponse"],
+            "badge": "LOOP CLOSED" if res.get("success") else "NO OPEN LOOP",
+            "action": res.get("action"),
+            "refreshDashboard": True,
+        }
+
+    if any(k in low for k in ["audit", "hash chain", "ledger", "verify chain", "tamper"]):
+        valid = action_ledger.verify_audit_chain()
+        total_entries = len(action_ledger.actions) + len(action_ledger.audit_log)
+        latest_hash = action_ledger.audit_log[-1].current_hash[:16] if action_ledger.audit_log else "GENESIS"
+        return {
+            "reply": (
+                f"SHA-256 Audit Chain Integrity: {'100% VALID (Zero Tampering)' if valid else 'COMPROMISED'}. "
+                f"Total tracked records: {total_entries} (Audit log entries: {len(action_ledger.audit_log)}). "
+                f"Latest block hash: {latest_hash}..."
+            ),
+            "badge": "SHA-256 VERIFIED" if valid else "INTEGRITY ALERT",
+            "refreshDashboard": False,
+        }
+
+    if any(k in low for k in ["quarantine", "kill switch", "stop billing"]):
+        res = await process_voice_command(VoiceCommandRequest(command="quarantine", clinicianId=req.clinicianId))
+        return {
+            "reply": res["spokenResponse"],
+            "badge": "KILL SWITCH ENGAGED",
+            "suggestedActions": [{"label": "↺ Restore Billing Agent", "command": "restore billing agent"}],
+            "refreshDashboard": True,
+        }
+
+    if any(k in low for k in ["restore billing", "unquarantine", "enable billing", "resume billing"]):
+        res = await process_voice_command(VoiceCommandRequest(command="restore", clinicianId=req.clinicianId))
+        return {
+            "reply": res["spokenResponse"],
+            "badge": "AGENT RESTORED",
+            "refreshDashboard": True,
+        }
+
+    # 3. Live Patient Database Lookup (SQLite)
+    patients = db.list_patients(limit=50)
+    matched_patient = None
+    for p in patients:
+        pid = (p.get("id") or "").lower()
+        pname = (p.get("name") or "").lower()
+        if (pid and pid in low) or (pname and len(pname) > 2 and (pname in low or any(part in low for part in pname.split() if len(part) > 3))):
+            matched_patient = p
+            break
+
+    if matched_patient:
+        labs = matched_patient.get("labs") or []
+        k_val = labs[0].get("value", "N/A") if labs else "N/A"
+        meds = matched_patient.get("medications") or []
+        med_names = ", ".join(m.get("name", str(m)) if isinstance(m, dict) else str(m) for m in meds) or "None recorded"
+        p_loops = loop_tracker.get_active_loops(matched_patient["id"])
+        loop_state = p_loops[0]["status"] if p_loops else "NO_ACTIVE_LOOP"
+        return {
+            "reply": (
+                f"Patient {matched_patient['name']} ({matched_patient['id']}) — "
+                f"Unit: {matched_patient.get('discharge_unit', 'N/A')} | Lang: {(matched_patient.get('preferred_language') or 'en').upper()} | "
+                f"Diagnosis: {matched_patient.get('diagnosis', 'N/A')} | Serum K+: {k_val} mEq/L | "
+                f"Meds: {med_names} | Billing: ${matched_patient.get('billing_amount', 0):,.2f} | Safety Loop: {loop_state}."
+            ),
+            "badge": f"PATIENT {matched_patient['id']}",
+            "refreshDashboard": False,
+        }
+
+    if any(k in low for k in ["patients", "patient list", "database", "registry", "who is critical", "critical patient"]):
+        summary_rows = []
+        for p in patients[:6]:
+            labs = p.get("labs") or []
+            k_val = labs[0].get("value", "?") if labs else "?"
+            summary_rows.append(f"{p['name']} ({p['id']}, K+={k_val}, Lang={(p.get('preferred_language') or 'en').upper()})")
+        return {
+            "reply": f"Total patients in SQLite registry: {len(patients)}. Recent records: " + "; ".join(summary_rows) + ".",
+            "badge": "LIVE PATIENT DB",
+            "refreshDashboard": False,
+        }
+
+    # 4. Live Status / Loops / Pending Approvals / Agents / PV Cases
+    if any(k in low for k in ["architecture", "how does careloop work", "safety moment", "acronym", "short form", "what is careloop"]):
+        return {
+            "reply": (
+                "CareLoop is an Autonomous Clinical Safety Control Plane protecting post-discharge patients during the critical 60-minute SLA window. "
+                "It orchestrates 5 scoped agents (Lab, Pharmacy with field masking, Urgent Scheduling, Billing, Multilingual Outreach) across 3 Safety Moments: "
+                "(1) Conflict Gate pausing commercial billing while clinical loops are open, (2) Prompt-Injection Guard blocking untrusted text, "
+                "and (3) T2 Human Sign-off with certified English back-translation — all logged to a SHA-256 cryptographic ledger."
+            ),
+            "badge": "ARCHITECTURE",
+            "refreshDashboard": False,
+        }
+
+    if any(k in low for k in ["status", "debrief", "summary", "safety loop", "active loop", "loops", "pending", "alert", "metric", "billing", "sla"]):
+        metrics = loop_tracker.get_metrics()
+        loops = loop_tracker.get_active_loops()
+        open_loops = [l for l in loops if l.get("status") in ["OPEN", "ESCALATED", "CONTACTED"]]
+        proposals = action_ledger.get_proposals()
+        pending = [p for p in proposals if p.get("status") == "PENDING_APPROVAL"]
+        paused = [p for p in proposals if p.get("status") == "PAUSED_BY_CONFLICT_RULE"]
+
+        reply = (
+            f"Live Control Plane Status — Open Safety Loops: {len(open_loops)} (Total tracked: {len(loops)}, "
+            f"Closure Rate: {metrics.get('closureRatePct', 100)}%) | "
+            f"Pending T2 Approvals: {len(pending)} | Billing Actions Paused by Conflict Gate: {len(paused)} | "
+            f"Blocked Prompt Injections: {injection_guard.blocked_attempts_count}."
+        )
+        actions = []
+        if pending:
+            top = pending[0]
+            reply += f" Top pending review: {top.get('actionId')} for patient {top.get('patientId')}."
+            actions.append({"label": "✔ Approve Pending Outreach", "command": "approve proposal"})
+        elif not loops:
+            actions.append({"label": "▶ Run Demo Scenario", "command": "run demo"})
+        return {
+            "reply": reply,
+            "badge": "LIVE CONTROL PLANE",
+            "suggestedActions": actions,
+            "refreshDashboard": False,
+        }
+
+    if any(k in low for k in ["agent", "quarantined", "tier", "opa", "risk"]):
+        agents = [a.dict() for a in agent_registry.list_agents()]
+        agent_desc = "; ".join(
+            f"{a['id']} ({a['max_risk_tier']}, {'QUARANTINED' if a['is_quarantined'] else 'ACTIVE'})"
+            for a in agents
+        )
+        return {
+            "reply": (
+                f"CareLoop OPA Risk Tiers: T0 (Read/Classify, auto), T1 (Low-risk operational like urgent scheduling, auto with policy check), "
+                f"T2 (Patient outreach / clinical directives, mandatory Human-in-the-Loop approval). "
+                f"Registered Agents: {agent_desc}."
+            ),
+            "badge": "AGENTS & OPA TIERS",
+            "refreshDashboard": False,
+        }
+
+    if any(k in low for k in ["pv", "pharmacovigilance", "adr", "side effect", "e2b"]):
+        cases = pv_bridge.get_all_cases()
+        return {
+            "reply": (
+                f"Pharmacovigilance (PV) Bridge has generated {len(cases)} ICH-E2B (R3) Individual Case Safety Reports (ICSRs) "
+                f"with MedDRA adverse-reaction coding from patient messages."
+            ),
+            "badge": "PHARMACOVIGILANCE",
+            "refreshDashboard": False,
+        }
+
+    # 5. Friendly capability-guided response for open-ended queries
+    return {
+        "reply": (
+            f"I received: '{msg}'. As the CareLoop Clinical Copilot, I can inspect live patients (e.g. 'check Ramesh Kumar'), "
+            "summarize active loops ('status'), run workflows ('run demo', 'approve proposal', 'verify audit chain'), "
+            "or explain Risk Tiers (T0/T1/T2) and Safety Moments."
+        ),
+        "badge": "CARELOOP COPILOT",
+        "suggestedActions": [
+            {"label": "📊 Live Status", "command": "status"},
+            {"label": "▶ Run Demo", "command": "run demo"},
+            {"label": "👤 Check Ramesh Kumar", "command": "check Ramesh Kumar"},
+        ],
+        "refreshDashboard": False,
+    }
