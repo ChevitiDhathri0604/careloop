@@ -1771,15 +1771,23 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnPv) btnPv.addEventListener("click", simulatePatientADR);
   if (btnSim) btnSim.addEventListener("click", runSimulator);
 
-  initDebugButtons();
-  initLLMModal();
-  initDiagModal();
-  initLensSwitcher();
-  initWARModal();
-  initIndividualStudio();
-  initBulkStudio();
-  initVoiceAssistant();
-  initChatbot();
+  [
+    ["initDebugButtons", initDebugButtons],
+    ["initLLMModal", initLLMModal],
+    ["initDiagModal", initDiagModal],
+    ["initLensSwitcher", initLensSwitcher],
+    ["initWARModal", initWARModal],
+    ["initIndividualStudio", initIndividualStudio],
+    ["initBulkStudio", initBulkStudio],
+    ["initVoiceAssistant", initVoiceAssistant],
+    ["initChatbot", initChatbot],
+  ].forEach(([name, fn]) => {
+    try {
+      if (typeof fn === "function") fn();
+    } catch (err) {
+      console.error(`[CareLoop] ${name} failed:`, err);
+    }
+  });
 
   refreshAll();
   setInterval(refreshAll, 3000);
@@ -2552,11 +2560,14 @@ function initChatbot() {
     const shouldOpen = forceOpen !== null ? forceOpen : drawer.classList.contains("hidden");
     if (shouldOpen) {
       drawer.classList.remove("hidden");
+      drawer.style.display = "flex";
       if (input) setTimeout(() => input.focus(), 60);
     } else {
       drawer.classList.add("hidden");
+      drawer.style.display = "none";
     }
   };
+  window.toggleCareloopChatbot = toggleDrawer;
 
   async function sendChatMessage(rawText) {
     const text = (rawText || "").trim();
